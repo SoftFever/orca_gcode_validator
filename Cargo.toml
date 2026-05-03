@@ -1,0 +1,15 @@
+[package]
+name = "orca_gcode_validator"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+rstar = "0.12"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "orca_gcode_validator"
+path = "src/main.rs"
