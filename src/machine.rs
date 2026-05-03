@@ -268,6 +268,24 @@ mod tests {
     }
 
     #[test]
+    fn m82_after_g91_keeps_xyz_relative_and_e_absolute() {
+        // G91 flips both XYZ and E to relative; M82 then flips E (only) back to absolute.
+        // Result: XYZ relative, E absolute.
+        let lines = vec![
+            line(1, Command::G91),
+            line(2, Command::M82),
+            // From (0,0,0,e=0). XY relative, E absolute.
+            // G1 X10 E5 -> moves to (10,0), e becomes absolute 5, de = 5 -> emit segment
+            line(3, Command::G1 { x: Some(10.0), y: Some(0.0), z: None, e: Some(5.0), f: None }),
+            // G1 X10 E5 -> XY relative so moves to (20,0); e set absolute to 5, de = 0 -> no emit
+            line(4, Command::G1 { x: Some(10.0), y: Some(0.0), z: None, e: Some(5.0), f: None }),
+        ];
+        let moves = walk(&lines);
+        assert_eq!(moves.len(), 1, "expected 1 segment from line 3 only");
+        assert_eq!(segment(&moves[0]), ([0.0, 0.0], [10.0, 0.0]));
+    }
+
+    #[test]
     fn three_d_diagonal_emits_segment_at_ending_z() {
         // G1 with X+Y+Z change while extruding. Spec: project to XY at ending Z.
         let lines = vec![
