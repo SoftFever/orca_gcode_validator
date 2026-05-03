@@ -52,38 +52,52 @@ fn parse_line(raw: &str, line_num: u32) -> Result<Option<ParsedLine>, ParseError
 
     let mut tokens = trimmed.split_whitespace();
     let head = tokens.next().unwrap().to_ascii_uppercase();
-    let axes = parse_axes(tokens, line_num)?;
 
-    let command = match head.as_str() {
-        "G0" | "G00" => Command::G0 {
-            x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
-            z: axes.get(&'Z').copied(), e: axes.get(&'E').copied(),
-            f: axes.get(&'F').copied(),
-        },
-        "G1" | "G01" => Command::G1 {
-            x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
-            z: axes.get(&'Z').copied(), e: axes.get(&'E').copied(),
-            f: axes.get(&'F').copied(),
-        },
-        "G2" | "G02" => Command::G2 {
-            x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
-            i: axes.get(&'I').copied(), j: axes.get(&'J').copied(),
-            e: axes.get(&'E').copied(),
-        },
-        "G3" | "G03" => Command::G3 {
-            x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
-            i: axes.get(&'I').copied(), j: axes.get(&'J').copied(),
-            e: axes.get(&'E').copied(),
-        },
-        "G90" => Command::G90,
-        "G91" => Command::G91,
-        "G92" => Command::G92 {
-            x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
-            z: axes.get(&'Z').copied(), e: axes.get(&'E').copied(),
-        },
-        "M82" => Command::M82,
-        "M83" => Command::M83,
-        _ => Command::Other,
+    // Only parse axis parameters for commands we know and care about.
+    // Unknown commands (EXCLUDE_OBJECT_DEFINE, PRINT_START, etc.) may have
+    // non-standard token formats (e.g. NAME=foo, CENTER=x,y) that are not
+    // valid axis-letter + number pairs.
+    let known = matches!(
+        head.as_str(),
+        "G0" | "G00" | "G1" | "G01" | "G2" | "G02" | "G3" | "G03"
+        | "G90" | "G91" | "G92" | "M82" | "M83"
+    );
+
+    let command = if !known {
+        Command::Other
+    } else {
+        let axes = parse_axes(tokens, line_num)?;
+        match head.as_str() {
+            "G0" | "G00" => Command::G0 {
+                x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
+                z: axes.get(&'Z').copied(), e: axes.get(&'E').copied(),
+                f: axes.get(&'F').copied(),
+            },
+            "G1" | "G01" => Command::G1 {
+                x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
+                z: axes.get(&'Z').copied(), e: axes.get(&'E').copied(),
+                f: axes.get(&'F').copied(),
+            },
+            "G2" | "G02" => Command::G2 {
+                x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
+                i: axes.get(&'I').copied(), j: axes.get(&'J').copied(),
+                e: axes.get(&'E').copied(),
+            },
+            "G3" | "G03" => Command::G3 {
+                x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
+                i: axes.get(&'I').copied(), j: axes.get(&'J').copied(),
+                e: axes.get(&'E').copied(),
+            },
+            "G90" => Command::G90,
+            "G91" => Command::G91,
+            "G92" => Command::G92 {
+                x: axes.get(&'X').copied(), y: axes.get(&'Y').copied(),
+                z: axes.get(&'Z').copied(), e: axes.get(&'E').copied(),
+            },
+            "M82" => Command::M82,
+            "M83" => Command::M83,
+            _ => Command::Other,
+        }
     };
 
     Ok(Some(ParsedLine { line_num, source, command }))
