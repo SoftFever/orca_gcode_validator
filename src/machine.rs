@@ -6,6 +6,7 @@ pub struct MachineState {
     e: f64,
     xyz_absolute: bool,
     e_absolute: bool,
+    e_mode_explicit: bool,
 }
 
 impl MachineState {
@@ -15,6 +16,7 @@ impl MachineState {
             e: 0.0,
             xyz_absolute: true,
             e_absolute: true,
+            e_mode_explicit: false,
         }
     }
 }
@@ -49,12 +51,16 @@ fn step(state: &mut MachineState, line: &ParsedLine) -> Option<ExtrudingMove> {
         }
         Command::G90 => {
             state.xyz_absolute = true;
-            state.e_absolute = true;
+            if !state.e_mode_explicit {
+                state.e_absolute = true;
+            }
             None
         }
         Command::G91 => {
             state.xyz_absolute = false;
-            state.e_absolute = false;
+            if !state.e_mode_explicit {
+                state.e_absolute = false;
+            }
             None
         }
         Command::G92 { x, y, z, e } => {
@@ -64,8 +70,16 @@ fn step(state: &mut MachineState, line: &ParsedLine) -> Option<ExtrudingMove> {
             if let Some(v) = e { state.e = *v; }
             None
         }
-        Command::M82 => { state.e_absolute = true; None }
-        Command::M83 => { state.e_absolute = false; None }
+        Command::M82 => {
+            state.e_absolute = true;
+            state.e_mode_explicit = true;
+            None
+        }
+        Command::M83 => {
+            state.e_absolute = false;
+            state.e_mode_explicit = true;
+            None
+        }
         Command::Other => None,
     }
 }
@@ -265,6 +279,35 @@ mod tests {
         // Both moves should be extruding (positive de each time)
         assert_eq!(segment(&moves[0]), ([0.0, 0.0], [10.0, 0.0]));
         assert_eq!(segment(&moves[1]), ([10.0, 0.0], [10.0, 10.0]));
+    }
+
+    #[test]
+    fn explicit_m83_survives_later_g90() {
+        let lines = vec![
+            line(1, Command::G90),
+            line(2, Command::M83),
+            line(3, Command::G1 { x: Some(10.0), y: Some(0.0), z: None, e: Some(5.0), f: None }),
+            line(4, Command::G90),
+            line(5, Command::G1 { x: Some(20.0), y: Some(0.0), z: None, e: Some(5.0), f: None }),
+        ];
+        let moves = walk(&lines);
+        assert_eq!(moves.len(), 2);
+        assert_eq!(segment(&moves[0]), ([0.0, 0.0], [10.0, 0.0]));
+        assert_eq!(segment(&moves[1]), ([10.0, 0.0], [20.0, 0.0]));
+    }
+
+    #[test]
+    fn explicit_m82_survives_later_g91() {
+        let lines = vec![
+            line(1, Command::G90),
+            line(2, Command::M82),
+            line(3, Command::G1 { x: Some(10.0), y: Some(0.0), z: None, e: Some(5.0), f: None }),
+            line(4, Command::G91),
+            line(5, Command::G1 { x: Some(10.0), y: Some(0.0), z: None, e: Some(5.0), f: None }),
+        ];
+        let moves = walk(&lines);
+        assert_eq!(moves.len(), 1);
+        assert_eq!(segment(&moves[0]), ([0.0, 0.0], [10.0, 0.0]));
     }
 
     #[test]
