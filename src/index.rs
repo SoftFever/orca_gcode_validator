@@ -37,20 +37,20 @@ fn move_aabb(m: &ExtrudingMove, tol: f64) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-fn paths_overlap(a: &Path, b: &Path) -> bool {
+fn paths_overlap(a: &Path, b: &Path, min_overlap: f64) -> bool {
     match (a, b) {
         (Path::Segment { a: a0, b: a1 }, Path::Segment { a: b0, b: b1 }) => {
-            segments_overlap((*a0, *a1), (*b0, *b1), TOL)
+            segments_overlap((*a0, *a1), (*b0, *b1), TOL, min_overlap)
         }
         (
             Path::Arc { center: ac, radius: ar, start_angle: as_, end_angle: ae, ccw: acw },
             Path::Arc { center: bc, radius: br, start_angle: bs, end_angle: be, ccw: bcw },
-        ) => arcs_overlap(*ac, *ar, *as_, *ae, *acw, *bc, *br, *bs, *be, *bcw, TOL),
+        ) => arcs_overlap(*ac, *ar, *as_, *ae, *acw, *bc, *br, *bs, *be, *bcw, TOL, min_overlap),
         _ => false, // segment-arc never has non-zero collinear overlap
     }
 }
 
-pub fn find_overlaps(moves: &[ExtrudingMove]) -> Vec<(usize, usize)> {
+pub fn find_overlaps(moves: &[ExtrudingMove], min_overlap: f64) -> Vec<(usize, usize)> {
     let mut tree: RTree<IndexedMove> = RTree::new();
     let mut overlaps: Vec<(usize, usize)> = Vec::new();
 
@@ -64,7 +64,7 @@ pub fn find_overlaps(moves: &[ExtrudingMove]) -> Vec<(usize, usize)> {
             if (m.z - other.z).abs() > TOL {
                 continue;
             }
-            if paths_overlap(&m.path, &other.path) {
+            if paths_overlap(&m.path, &other.path, min_overlap) {
                 let lo = other_idx.min(idx);
                 let hi = other_idx.max(idx);
                 overlaps.push((lo, hi));
@@ -96,7 +96,7 @@ mod tests {
             seg_move(1, 0.0, [0.0, 0.0], [10.0, 0.0]),
             seg_move(2, 0.0, [0.0, 0.0], [10.0, 0.0]),
         ];
-        let pairs = find_overlaps(&moves);
+        let pairs = find_overlaps(&moves, TOL);
         assert_eq!(pairs, vec![(0, 1)]);
     }
 
@@ -106,7 +106,7 @@ mod tests {
             seg_move(1, 0.0, [0.0, 0.0], [10.0, 0.0]),
             seg_move(2, 0.2, [0.0, 0.0], [10.0, 0.0]), // identical XY, different Z
         ];
-        assert!(find_overlaps(&moves).is_empty());
+        assert!(find_overlaps(&moves, TOL).is_empty());
     }
 
     #[test]
@@ -115,7 +115,7 @@ mod tests {
             seg_move(1, 0.0, [0.0, 0.0], [10.0, 0.0]),
             seg_move(2, 0.0, [10.0, 0.0], [20.0, 0.0]),
         ];
-        assert!(find_overlaps(&moves).is_empty());
+        assert!(find_overlaps(&moves, TOL).is_empty());
     }
 
     #[test]
@@ -124,7 +124,7 @@ mod tests {
             seg_move(1, 0.0, [0.0, 0.0], [10.0, 0.0]),
             seg_move(2, 0.0, [5.0, 0.0], [15.0, 0.0]),
         ];
-        assert_eq!(find_overlaps(&moves), vec![(0, 1)]);
+        assert_eq!(find_overlaps(&moves, TOL), vec![(0, 1)]);
     }
 
     #[test]
@@ -134,7 +134,7 @@ mod tests {
             seg_move(2, 0.0, [0.0, 0.0], [10.0, 0.0]),
             seg_move(3, 0.0, [0.0, 0.0], [10.0, 0.0]),         // overlaps move 2 (idx 1)
         ];
-        let pairs = find_overlaps(&moves);
+        let pairs = find_overlaps(&moves, TOL);
         assert_eq!(pairs, vec![(1, 2)]);
     }
 
@@ -146,8 +146,28 @@ mod tests {
             seg_move(2, 0.0, [0.0, 0.0], [10.0, 0.0]),
             seg_move(3, 0.0, [0.0, 0.0], [10.0, 0.0]),
         ];
-        let mut pairs = find_overlaps(&moves);
+        let mut pairs = find_overlaps(&moves, TOL);
         pairs.sort();
         assert_eq!(pairs, vec![(0, 1), (0, 2), (1, 2)]);
+    }
+
+    #[test]
+    fn min_overlap_filter_drops_short_overlaps() {
+        // Two collinear segments sharing only 0.05mm — below 0.4mm threshold.
+        let moves = vec![
+            seg_move(1, 0.0, [0.0, 0.0], [1.0, 0.0]),
+            seg_move(2, 0.0, [0.95, 0.0], [2.0, 0.0]),
+        ];
+        assert!(find_overlaps(&moves, 0.4).is_empty());
+    }
+
+    #[test]
+    fn min_overlap_filter_keeps_long_overlaps() {
+        // Two collinear segments sharing 0.5mm — above 0.4mm threshold.
+        let moves = vec![
+            seg_move(1, 0.0, [0.0, 0.0], [1.0, 0.0]),
+            seg_move(2, 0.0, [0.5, 0.0], [2.0, 0.0]),
+        ];
+        assert_eq!(find_overlaps(&moves, 0.4), vec![(0, 1)]);
     }
 }

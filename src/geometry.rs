@@ -26,21 +26,22 @@ pub struct ExtrudingMove {
 pub fn arcs_overlap(
     a_center: [f64; 2], a_radius: f64, a_start: f64, a_end: f64, a_ccw: bool,
     b_center: [f64; 2], b_radius: f64, b_start: f64, b_end: f64, b_ccw: bool,
-    tol: f64,
+    fp_tol: f64,
+    min_overlap: f64,
 ) -> bool {
     let dx = a_center[0] - b_center[0];
     let dy = a_center[1] - b_center[1];
-    if (dx * dx + dy * dy).sqrt() > tol {
+    if (dx * dx + dy * dy).sqrt() > fp_tol {
         return false;
     }
-    if (a_radius - b_radius).abs() > tol {
+    if (a_radius - b_radius).abs() > fp_tol {
         return false;
     }
-    if a_radius < tol {
+    if a_radius < fp_tol {
         return false;
     }
 
-    let ang_tol = tol / a_radius;
+    let min_angular_overlap = min_overlap / a_radius;
     let intervals_a = arc_to_intervals(a_start, a_end, a_ccw);
     let intervals_b = arc_to_intervals(b_start, b_end, b_ccw);
 
@@ -48,7 +49,7 @@ pub fn arcs_overlap(
         for &(b0, b1) in &intervals_b {
             let lo = a0.max(b0);
             let hi = a1.min(b1);
-            if hi - lo > ang_tol {
+            if hi - lo > min_angular_overlap {
                 return true;
             }
         }
@@ -81,7 +82,8 @@ fn arc_to_intervals(start: f64, end: f64, ccw: bool) -> Vec<(f64, f64)> {
 pub fn segments_overlap(
     a: ([f64; 2], [f64; 2]),
     b: ([f64; 2], [f64; 2]),
-    tol: f64,
+    fp_tol: f64,
+    min_overlap: f64,
 ) -> bool {
     let (a0, a1) = a;
     let (b0, b1) = b;
@@ -90,7 +92,7 @@ pub fn segments_overlap(
     let dx = a1[0] - a0[0];
     let dy = a1[1] - a0[1];
     let len = (dx * dx + dy * dy).sqrt();
-    if len < tol {
+    if len < fp_tol {
         return false; // degenerate a
     }
     let dir = [dx / len, dy / len];
@@ -99,7 +101,7 @@ pub fn segments_overlap(
     // Perpendicular distance from b's endpoints to the infinite line through a
     let pd_b0 = (b0[0] - a0[0]) * normal[0] + (b0[1] - a0[1]) * normal[1];
     let pd_b1 = (b1[0] - a0[0]) * normal[0] + (b1[1] - a0[1]) * normal[1];
-    if pd_b0.abs() > tol || pd_b1.abs() > tol {
+    if pd_b0.abs() > fp_tol || pd_b1.abs() > fp_tol {
         return false;
     }
 
@@ -114,7 +116,7 @@ pub fn segments_overlap(
 
     let lo = ta_lo.max(tb_lo);
     let hi = ta_hi.min(tb_hi);
-    hi - lo > tol
+    hi - lo > min_overlap
 }
 
 #[cfg(test)]
@@ -130,7 +132,7 @@ mod tests {
         assert!(arcs_overlap(
             [0.0, 0.0], 1.0, 0.0, PI / 2.0, true,
             [0.0, 0.0], 1.0, PI / 4.0, 3.0 * PI / 4.0, true,
-            TOL,
+            TOL, TOL,
         ));
     }
 
@@ -140,7 +142,7 @@ mod tests {
         assert!(!arcs_overlap(
             [0.0, 0.0], 1.0, 0.0, PI / 2.0, true,
             [0.0, 0.0], 1.0, PI, 3.0 * PI / 2.0, true,
-            TOL,
+            TOL, TOL,
         ));
     }
 
@@ -150,7 +152,7 @@ mod tests {
         assert!(!arcs_overlap(
             [0.0, 0.0], 1.0, 0.0, PI, true,
             [0.0, 0.0], 2.0, 0.0, PI, true,
-            TOL,
+            TOL, TOL,
         ));
     }
 
@@ -159,7 +161,7 @@ mod tests {
         assert!(!arcs_overlap(
             [0.0, 0.0], 1.0, 0.0, PI, true,
             [5.0, 0.0], 1.0, 0.0, PI, true,
-            TOL,
+            TOL, TOL,
         ));
     }
 
@@ -172,7 +174,7 @@ mod tests {
         assert!(arcs_overlap(
             [0.0, 0.0], 1.0, 350.0 * deg, 10.0 * deg, true,
             [0.0, 0.0], 1.0,   5.0 * deg, 15.0 * deg, true,
-            TOL,
+            TOL, TOL,
         ));
     }
 
@@ -184,21 +186,21 @@ mod tests {
         assert!(arcs_overlap(
             [0.0, 0.0], 1.0, 0.0, PI / 2.0, true,
             [0.0, 0.0], 1.0, PI / 2.0, 0.0, false,
-            TOL,
+            TOL, TOL,
         ));
     }
 
     #[test]
     fn identical_segments_overlap() {
         let a = ([0.0, 0.0], [10.0, 0.0]);
-        assert!(segments_overlap(a, a, TOL));
+        assert!(segments_overlap(a, a, TOL, TOL));
     }
 
     #[test]
     fn reversed_segment_overlaps() {
         let a = ([0.0, 0.0], [10.0, 0.0]);
         let b = ([10.0, 0.0], [0.0, 0.0]);
-        assert!(segments_overlap(a, b, TOL));
+        assert!(segments_overlap(a, b, TOL, TOL));
     }
 
     #[test]
@@ -206,35 +208,35 @@ mod tests {
         // Two segments sharing exactly one point — typical adjacent extrusion path
         let a = ([0.0, 0.0], [10.0, 0.0]);
         let b = ([10.0, 0.0], [20.0, 0.0]);
-        assert!(!segments_overlap(a, b, TOL));
+        assert!(!segments_overlap(a, b, TOL, TOL));
     }
 
     #[test]
     fn parallel_segments_far_apart_do_not_overlap() {
         let a = ([0.0, 0.0], [10.0, 0.0]);
         let b = ([0.0, 1.0], [10.0, 1.0]); // 1mm offset, well above TOL
-        assert!(!segments_overlap(a, b, TOL));
+        assert!(!segments_overlap(a, b, TOL, TOL));
     }
 
     #[test]
     fn parallel_segments_within_tol_overlap() {
         let a = ([0.0, 0.0], [10.0, 0.0]);
         let b = ([0.0, 0.0005], [10.0, 0.0005]); // 0.5 micron offset, within 1mm TOL
-        assert!(segments_overlap(a, b, TOL));
+        assert!(segments_overlap(a, b, TOL, TOL));
     }
 
     #[test]
     fn collinear_partial_overlap_detected() {
         let a = ([0.0, 0.0], [10.0, 0.0]);
         let b = ([5.0, 0.0], [15.0, 0.0]); // shares X=5..10
-        assert!(segments_overlap(a, b, TOL));
+        assert!(segments_overlap(a, b, TOL, TOL));
     }
 
     #[test]
     fn collinear_with_gap_does_not_overlap() {
         let a = ([0.0, 0.0], [5.0, 0.0]);
         let b = ([5.002, 0.0], [10.0, 0.0]); // 2 micron gap, > TOL
-        assert!(!segments_overlap(a, b, TOL));
+        assert!(!segments_overlap(a, b, TOL, TOL));
     }
 
     #[test]
@@ -242,20 +244,59 @@ mod tests {
         // Two segments forming an X — they cross at one point but aren't collinear
         let a = ([0.0, 0.0], [10.0, 10.0]);
         let b = ([0.0, 10.0], [10.0, 0.0]);
-        assert!(!segments_overlap(a, b, TOL));
+        assert!(!segments_overlap(a, b, TOL, TOL));
     }
 
     #[test]
     fn b_contained_in_a_overlaps() {
         let a = ([0.0, 0.0], [10.0, 0.0]);
         let b = ([2.0, 0.0], [8.0, 0.0]);
-        assert!(segments_overlap(a, b, TOL));
+        assert!(segments_overlap(a, b, TOL, TOL));
     }
 
     #[test]
     fn diagonal_collinear_overlap() {
         let a = ([0.0, 0.0], [10.0, 10.0]);
         let b = ([5.0, 5.0], [15.0, 15.0]);
-        assert!(segments_overlap(a, b, TOL));
+        assert!(segments_overlap(a, b, TOL, TOL));
+    }
+
+    #[test]
+    fn collinear_overlap_below_min_overlap_is_not_reported() {
+        // Two collinear segments sharing only 0.05mm — below a 0.4mm threshold.
+        // Real-world example: support-interface micro-overlaps that should be ignored.
+        let a = ([0.0, 0.0], [1.0, 0.0]);
+        let b = ([0.95, 0.0], [2.0, 0.0]);
+        assert!(!segments_overlap(a, b, TOL, 0.4));
+    }
+
+    #[test]
+    fn collinear_overlap_above_min_overlap_is_reported() {
+        // Two collinear segments sharing 0.5mm — above a 0.4mm threshold.
+        let a = ([0.0, 0.0], [1.0, 0.0]);
+        let b = ([0.5, 0.0], [2.0, 0.0]);
+        assert!(segments_overlap(a, b, TOL, 0.4));
+    }
+
+    #[test]
+    fn arcs_overlap_below_min_overlap_is_not_reported() {
+        // Same circle (r=1mm), overlapping angle range = 0.001 rad
+        // -> arc-length overlap = 0.001mm, well below 0.4mm threshold
+        assert!(!arcs_overlap(
+            [0.0, 0.0], 1.0, 0.0, 0.5, true,
+            [0.0, 0.0], 1.0, 0.499, 1.0, true,
+            TOL, 0.4,
+        ));
+    }
+
+    #[test]
+    fn arcs_overlap_above_min_overlap_is_reported() {
+        // Same circle (r=1mm), overlapping angle range = 1.0 rad
+        // -> arc-length overlap = 1.0mm, well above 0.4mm threshold
+        assert!(arcs_overlap(
+            [0.0, 0.0], 1.0, 0.0, 2.0, true,
+            [0.0, 0.0], 1.0, 1.0, 3.0, true,
+            TOL, 0.4,
+        ));
     }
 }
