@@ -23,38 +23,59 @@ pub struct ExtrudingMove {
     pub path: Path,
 }
 
+/// Returns `Some(arc_length_mm)` if both arcs lie on the same circle (within `fp_tol`)
+/// and their angular ranges share a positive overlap. Returns `None` otherwise.
+/// The returned length may be smaller than any user-specified threshold — callers
+/// filter by length.
+pub fn arc_overlap_length(
+    a_center: [f64; 2], a_radius: f64, a_start: f64, a_end: f64, a_ccw: bool,
+    b_center: [f64; 2], b_radius: f64, b_start: f64, b_end: f64, b_ccw: bool,
+    fp_tol: f64,
+) -> Option<f64> {
+    let dx = a_center[0] - b_center[0];
+    let dy = a_center[1] - b_center[1];
+    if (dx * dx + dy * dy).sqrt() > fp_tol {
+        return None;
+    }
+    if (a_radius - b_radius).abs() > fp_tol {
+        return None;
+    }
+    if a_radius < fp_tol {
+        return None;
+    }
+
+    let intervals_a = arc_to_intervals(a_start, a_end, a_ccw);
+    let intervals_b = arc_to_intervals(b_start, b_end, b_ccw);
+
+    let mut total_angular_overlap = 0.0;
+    for &(a0, a1) in &intervals_a {
+        for &(b0, b1) in &intervals_b {
+            let lo = a0.max(b0);
+            let hi = a1.min(b1);
+            if hi > lo {
+                total_angular_overlap += hi - lo;
+            }
+        }
+    }
+    if total_angular_overlap > 0.0 {
+        Some(total_angular_overlap * a_radius)
+    } else {
+        None
+    }
+}
+
 pub fn arcs_overlap(
     a_center: [f64; 2], a_radius: f64, a_start: f64, a_end: f64, a_ccw: bool,
     b_center: [f64; 2], b_radius: f64, b_start: f64, b_end: f64, b_ccw: bool,
     fp_tol: f64,
     min_overlap: f64,
 ) -> bool {
-    let dx = a_center[0] - b_center[0];
-    let dy = a_center[1] - b_center[1];
-    if (dx * dx + dy * dy).sqrt() > fp_tol {
-        return false;
-    }
-    if (a_radius - b_radius).abs() > fp_tol {
-        return false;
-    }
-    if a_radius < fp_tol {
-        return false;
-    }
-
-    let min_angular_overlap = min_overlap / a_radius;
-    let intervals_a = arc_to_intervals(a_start, a_end, a_ccw);
-    let intervals_b = arc_to_intervals(b_start, b_end, b_ccw);
-
-    for &(a0, a1) in &intervals_a {
-        for &(b0, b1) in &intervals_b {
-            let lo = a0.max(b0);
-            let hi = a1.min(b1);
-            if hi - lo > min_angular_overlap {
-                return true;
-            }
-        }
-    }
-    false
+    arc_overlap_length(
+        a_center, a_radius, a_start, a_end, a_ccw,
+        b_center, b_radius, b_start, b_end, b_ccw,
+        fp_tol,
+    )
+    .is_some_and(|len| len > min_overlap)
 }
 
 /// Convert an arc (start, end, direction) to a list of CCW angle intervals on [0, 2π).
@@ -79,12 +100,15 @@ fn arc_to_intervals(start: f64, end: f64, ccw: bool) -> Vec<(f64, f64)> {
     }
 }
 
-pub fn segments_overlap(
+/// Returns `Some(overlap_length_mm)` if `a` and `b` are collinear within `fp_tol`
+/// and share a positive 1D range. Returns `None` if not collinear or no overlap.
+/// The returned length may be smaller than any user-specified threshold — callers
+/// filter by length.
+pub fn segment_overlap_length(
     a: ([f64; 2], [f64; 2]),
     b: ([f64; 2], [f64; 2]),
     fp_tol: f64,
-    min_overlap: f64,
-) -> bool {
+) -> Option<f64> {
     let (a0, a1) = a;
     let (b0, b1) = b;
 
@@ -93,7 +117,7 @@ pub fn segments_overlap(
     let dy = a1[1] - a0[1];
     let len = (dx * dx + dy * dy).sqrt();
     if len < fp_tol {
-        return false; // degenerate a
+        return None; // degenerate a
     }
     let dir = [dx / len, dy / len];
     let normal = [-dir[1], dir[0]];
@@ -102,7 +126,7 @@ pub fn segments_overlap(
     let pd_b0 = (b0[0] - a0[0]) * normal[0] + (b0[1] - a0[1]) * normal[1];
     let pd_b1 = (b1[0] - a0[0]) * normal[0] + (b1[1] - a0[1]) * normal[1];
     if pd_b0.abs() > fp_tol || pd_b1.abs() > fp_tol {
-        return false;
+        return None;
     }
 
     // Project both segments onto a's direction (a's start = origin)
@@ -116,7 +140,20 @@ pub fn segments_overlap(
 
     let lo = ta_lo.max(tb_lo);
     let hi = ta_hi.min(tb_hi);
-    hi - lo > min_overlap
+    if hi > lo {
+        Some(hi - lo)
+    } else {
+        None
+    }
+}
+
+pub fn segments_overlap(
+    a: ([f64; 2], [f64; 2]),
+    b: ([f64; 2], [f64; 2]),
+    fp_tol: f64,
+    min_overlap: f64,
+) -> bool {
+    segment_overlap_length(a, b, fp_tol).is_some_and(|len| len > min_overlap)
 }
 
 #[cfg(test)]

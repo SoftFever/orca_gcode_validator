@@ -12,6 +12,8 @@ pub struct OverlapError {
     pub first_source: String,
     pub second_line: u32,
     pub second_source: String,
+    /// Length in mm of the shared collinear range (or arc length for arcs).
+    pub overlap_length: f64,
 }
 
 #[derive(Debug)]
@@ -75,11 +77,12 @@ pub fn validate(input: &str) -> Result<Vec<OverlapError>, ValidatorError> {
 
     let mut errors: Vec<OverlapError> = pairs
         .into_iter()
-        .map(|(i, j)| OverlapError {
+        .map(|(i, j, length)| OverlapError {
             first_line: moves[i].line_num,
             first_source: moves[i].source.clone(),
             second_line: moves[j].line_num,
             second_source: moves[j].source.clone(),
+            overlap_length: length,
         })
         .collect();
 

@@ -1,6 +1,6 @@
 use rstar::{RTree, RTreeObject, AABB};
 
-use crate::geometry::{arcs_overlap, segments_overlap, ExtrudingMove, Path, TOL};
+use crate::geometry::{arc_overlap_length, segment_overlap_length, ExtrudingMove, Path, TOL};
 
 #[derive(Debug, Clone)]
 struct IndexedMove {
@@ -37,22 +37,24 @@ fn move_aabb(m: &ExtrudingMove, tol: f64) -> ([f64; 3], [f64; 3]) {
     )
 }
 
-fn paths_overlap(a: &Path, b: &Path, min_overlap: f64) -> bool {
+fn path_overlap_length(a: &Path, b: &Path) -> Option<f64> {
     match (a, b) {
         (Path::Segment { a: a0, b: a1 }, Path::Segment { a: b0, b: b1 }) => {
-            segments_overlap((*a0, *a1), (*b0, *b1), TOL, min_overlap)
+            segment_overlap_length((*a0, *a1), (*b0, *b1), TOL)
         }
         (
             Path::Arc { center: ac, radius: ar, start_angle: as_, end_angle: ae, ccw: acw },
             Path::Arc { center: bc, radius: br, start_angle: bs, end_angle: be, ccw: bcw },
-        ) => arcs_overlap(*ac, *ar, *as_, *ae, *acw, *bc, *br, *bs, *be, *bcw, TOL, min_overlap),
-        _ => false, // segment-arc never has non-zero collinear overlap
+        ) => arc_overlap_length(*ac, *ar, *as_, *ae, *acw, *bc, *br, *bs, *be, *bcw, TOL),
+        _ => None, // segment-arc never has non-zero collinear overlap
     }
 }
 
-pub fn find_overlaps(moves: &[ExtrudingMove], min_overlap: f64) -> Vec<(usize, usize)> {
+/// Finds overlapping move pairs. Each tuple is `(lower_idx, higher_idx, overlap_length_mm)`.
+/// Pairs whose overlap length is `<= min_overlap` are filtered out.
+pub fn find_overlaps(moves: &[ExtrudingMove], min_overlap: f64) -> Vec<(usize, usize, f64)> {
     let mut tree: RTree<IndexedMove> = RTree::new();
-    let mut overlaps: Vec<(usize, usize)> = Vec::new();
+    let mut overlaps: Vec<(usize, usize, f64)> = Vec::new();
 
     for (idx, m) in moves.iter().enumerate() {
         let (min, max) = move_aabb(m, TOL);
@@ -64,10 +66,12 @@ pub fn find_overlaps(moves: &[ExtrudingMove], min_overlap: f64) -> Vec<(usize, u
             if (m.z - other.z).abs() > TOL {
                 continue;
             }
-            if paths_overlap(&m.path, &other.path, min_overlap) {
-                let lo = other_idx.min(idx);
-                let hi = other_idx.max(idx);
-                overlaps.push((lo, hi));
+            if let Some(len) = path_overlap_length(&m.path, &other.path) {
+                if len > min_overlap {
+                    let lo = other_idx.min(idx);
+                    let hi = other_idx.max(idx);
+                    overlaps.push((lo, hi, len));
+                }
             }
         }
 
@@ -90,6 +94,10 @@ mod tests {
         }
     }
 
+    fn pair_indices(pairs: &[(usize, usize, f64)]) -> Vec<(usize, usize)> {
+        pairs.iter().map(|&(a, b, _)| (a, b)).collect()
+    }
+
     #[test]
     fn detects_identical_pair() {
         let moves = vec![
@@ -97,7 +105,8 @@ mod tests {
             seg_move(2, 0.0, [0.0, 0.0], [10.0, 0.0]),
         ];
         let pairs = find_overlaps(&moves, TOL);
-        assert_eq!(pairs, vec![(0, 1)]);
+        assert_eq!(pair_indices(&pairs), vec![(0, 1)]);
+        assert!((pairs[0].2 - 10.0).abs() < TOL, "expected ~10mm overlap, got {}", pairs[0].2);
     }
 
     #[test]
@@ -124,7 +133,9 @@ mod tests {
             seg_move(1, 0.0, [0.0, 0.0], [10.0, 0.0]),
             seg_move(2, 0.0, [5.0, 0.0], [15.0, 0.0]),
         ];
-        assert_eq!(find_overlaps(&moves, TOL), vec![(0, 1)]);
+        let pairs = find_overlaps(&moves, TOL);
+        assert_eq!(pair_indices(&pairs), vec![(0, 1)]);
+        assert!((pairs[0].2 - 5.0).abs() < TOL, "expected ~5mm overlap, got {}", pairs[0].2);
     }
 
     #[test]
@@ -135,7 +146,7 @@ mod tests {
             seg_move(3, 0.0, [0.0, 0.0], [10.0, 0.0]),         // overlaps move 2 (idx 1)
         ];
         let pairs = find_overlaps(&moves, TOL);
-        assert_eq!(pairs, vec![(1, 2)]);
+        assert_eq!(pair_indices(&pairs), vec![(1, 2)]);
     }
 
     #[test]
@@ -147,8 +158,8 @@ mod tests {
             seg_move(3, 0.0, [0.0, 0.0], [10.0, 0.0]),
         ];
         let mut pairs = find_overlaps(&moves, TOL);
-        pairs.sort();
-        assert_eq!(pairs, vec![(0, 1), (0, 2), (1, 2)]);
+        pairs.sort_by_key(|&(a, b, _)| (a, b));
+        assert_eq!(pair_indices(&pairs), vec![(0, 1), (0, 2), (1, 2)]);
     }
 
     #[test]
@@ -168,6 +179,8 @@ mod tests {
             seg_move(1, 0.0, [0.0, 0.0], [1.0, 0.0]),
             seg_move(2, 0.0, [0.5, 0.0], [2.0, 0.0]),
         ];
-        assert_eq!(find_overlaps(&moves, 0.4), vec![(0, 1)]);
+        let pairs = find_overlaps(&moves, 0.4);
+        assert_eq!(pair_indices(&pairs), vec![(0, 1)]);
+        assert!((pairs[0].2 - 0.5).abs() < TOL, "expected ~0.5mm overlap, got {}", pairs[0].2);
     }
 }
